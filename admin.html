@@ -143,6 +143,9 @@ select option{background:var(--s2);color:var(--tx);}
 .imp-note{font-size:.78rem;color:var(--tx3);margin-top:6px;line-height:1.5;}
 .hidden{display:none;}
 
+/* Extra-wide monitors: scale everything up */
+@media(min-width:1900px){html{font-size:22px;}.shell{max-width:1750px;}}
+@media(min-width:2500px){html{font-size:28px;}.shell{max-width:2350px;}.g4{grid-template-columns:230px 180px 290px 1fr;}}
 @media(max-width:600px){.stats{flex-direction:column;}.pos-header{display:none;}}
 </style>
 </head>
@@ -214,7 +217,7 @@ select option{background:var(--s2);color:var(--tx);}
   <!-- IBKR IMPORT -->
   <div class="sec">Import IBKR Trades (Paste)</div>
   <div class="card">
-    <div style="display:grid;grid-template-columns:220px 1fr;gap:10px;align-items:end;">
+    <div style="display:grid;grid-template-columns:minmax(220px,17%) 1fr;gap:10px;align-items:end;">
       <div>
         <label>Trade Date <span class="sub">(default today)</span></label>
         <input id="imp-date" type="date"/>
