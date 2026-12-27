@@ -122,6 +122,11 @@ select option{background:var(--s2);color:var(--tx);}
 .xbtn{background:none;border:none;color:var(--tx3);cursor:pointer;font-size:.85rem;padding:3px;border-radius:3px;transition:.1s;}
 .xbtn:hover{color:var(--red);background:var(--red-g);}
 
+/* Transaction search */
+.txtools{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin:10px 0;}
+.txq{flex:1 1 16rem;} .txtools select{min-width:8rem;}
+#txCount{font-size:.92rem;font-weight:600;color:var(--tx2);padding-bottom:9px;}
+
 /* Transaction table */
 .ttbl{width:100%;border-collapse:collapse;margin-top:8px;font-size:.92rem;font-weight:500;}
 .ttbl th{font-size:.78rem;color:var(--tx3);text-transform:uppercase;letter-spacing:.5px;font-weight:700;padding:5px 6px;text-align:center;border-bottom:1px solid var(--bdr);}
@@ -310,13 +315,17 @@ body.locked .login{display:block;}
   <!-- TRANSACTIONS -->
   <div class="sec">Transactions</div>
   <p class="note">Click <strong>Close</strong> on an open row for full or partial close. Closed rows show realized P/L.</p>
+  <div class="txtools">
+    <div class="txq"><label for="tx-q">Search transactions</label>
+      <input id="tx-q" type="search" placeholder="Symbol, long, short, win, loss, or a date like Dec 2026" autocomplete="off"/></div>
+    <div><label for="tx-st">Show</label>
+      <select id="tx-st"><option value="">All</option><option value="open">Open</option><option value="closed">Closed</option></select></div>
+    <div id="txCount" role="status"></div>
+  </div>
   <div style="overflow-x:auto;">
     <table class="ttbl">
       <thead>
-        <tr>
-          <th>Symbol</th><th>Qty</th><th>Side</th><th>Open Price</th><th>Open Date</th>
-          <th>Close Price</th><th>Close Date</th><th>Realized P/L</th><th>Actions</th>
-        </tr>
+        <tr id="tHead"><th><button type="button" class="sortb" data-c="0">Symbol<span class="arr" aria-hidden="true"></span></button></th><th><button type="button" class="sortb" data-c="1">Qty<span class="arr" aria-hidden="true"></span></button></th><th><button type="button" class="sortb" data-c="2">Side<span class="arr" aria-hidden="true"></span></button></th><th><button type="button" class="sortb" data-c="3">Open Price<span class="arr" aria-hidden="true"></span></button></th><th><button type="button" class="sortb" data-c="4">Open Date<span class="arr" aria-hidden="true"></span></button></th><th><button type="button" class="sortb" data-c="5">Close Price<span class="arr" aria-hidden="true"></span></button></th><th><button type="button" class="sortb" data-c="6">Close Date<span class="arr" aria-hidden="true"></span></button></th><th><button type="button" class="sortb" data-c="7">Realized P/L<span class="arr" aria-hidden="true"></span></button></th><th>Actions</th></tr>
       </thead>
       <tbody id="txBody"></tbody>
     </table>
@@ -496,11 +505,40 @@ function autoFetch() {
   }, 600);
 }
 
+/* ============ SORTABLE TABLES ============ */
+function sortTable(head, body, { c, desc }) {
+  document.querySelectorAll(`#${head} .sortb`).forEach(b => {
+    const on = +b.dataset.c === c;
+    b.classList.toggle("on", on); b.classList.toggle("desc", on && desc);
+    if (on) b.parentNode.setAttribute("aria-sort", desc ? "descending" : "ascending"); else b.parentNode.removeAttribute("aria-sort");
+  });
+  const tbody = document.getElementById(body);
+  [...tbody.rows].filter(t => t._k).sort((a, b) => {
+    const x = a._k[c], y = b._k[c];
+    if (x == null || y == null) return (x == null) - (y == null) || a._k[0].localeCompare(b._k[0]); // blanks always last
+    const d = typeof x === "string" ? x.localeCompare(y) : x - y;
+    return (desc ? -d : d) || a._k[0].localeCompare(b._k[0]);
+  }).forEach(t => tbody.appendChild(t));
+}
+function wireSort(head, get, set, key, run) {
+  document.getElementById(head).addEventListener("click", e => {
+    const b = e.target.closest(".sortb"); if (!b) return;
+    const c = +b.dataset.c, cur = get();
+    const v = c === cur.c ? { c, desc: !cur.desc } : { c, desc: c !== 0 && c !== 2 }; // numbers and dates start high to low
+    set(v);
+    try { localStorage.setItem(key, JSON.stringify(v)); } catch {}
+    run();
+  });
+}
+
 /* ============ PORTFOLIO TABS ============ */
 document.querySelectorAll(".tab").forEach(t => {
   t.addEventListener("click", () => {
     document.querySelectorAll(".tab").forEach(b => b.classList.remove("on"));
     t.classList.add("on");
+    if (portfolio !== t.dataset.pid) {
+      ["sPos","sInv","sCur","sUPL","sRPL"].forEach(i => { const el = document.getElementById(i); el.textContent = "…"; el.className = "st-v"; });
+    }
     portfolio = t.dataset.pid;
     init();
   });
@@ -891,10 +929,34 @@ function clearAlertImport() {
 }
 
 /* ============ TRANSACTIONS TABLE ============ */
+let tSort = { c: 4, desc: true }; // newest first
+try { const h = JSON.parse(localStorage.getItem("pa.tSort")); if (h && h.c >= 0 && h.c < 8) tSort = { c: h.c, desc: !!h.desc }; } catch {}
+const sortTx = () => sortTable("tHead", "txBody", tSort);
+function filterTx() {
+  const words = document.getElementById("tx-q").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const st = document.getElementById("tx-st").value;
+  let shown = 0, total = 0, closed = 0, pl = 0;
+  [...document.getElementById("txBody").rows].forEach(t => {
+    if (!t._k) return;
+    total++;
+    const isClosed = t._k[7] != null;
+    const ok = (!st || (st === "closed") === isClosed) && words.every(w => t._k[0].toLowerCase().startsWith(w) || t._txt.includes(w));
+    t.style.display = ok ? "" : "none";
+    if (ok) { shown++; if (isClosed) { closed++; pl += t._k[7]; } }
+  });
+  document.getElementById("txCount").textContent = `${shown} of ${total}` + (closed ? ` · Realized ${pl >= 0 ? "+" : "-"}${fmtM(Math.abs(pl))}` : "");
+}
+document.getElementById("tx-q").addEventListener("input", filterTx);
+document.getElementById("tx-st").addEventListener("change", filterTx);
+const monStr = s => s ? new Date(s*1000).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}).replace(",","") : "";
+
+let txRef = null;
 function loadTransactions() {
   const tbody = document.getElementById("txBody");
-  db.ref(txPath()).off();
-  db.ref(txPath()).on("value", snap => {
+  if (txRef) txRef.off(); // stop listening to the portfolio we just left
+  txRef = db.ref(txPath());
+  tbody.innerHTML = "";
+  txRef.on("value", snap => {
     tbody.innerHTML = "";
     const data = snap.val() || {};
     Object.entries(data).forEach(([id, tx]) => {
@@ -919,8 +981,13 @@ function loadTransactions() {
           ${closed ? '' : `<button class="cbtn" onclick="showClose('${id}')">Close</button>`}
           <button class="xbtn" onclick="delTx('${id}')" title="Delete">✕</button>
         </td>`;
+      const od = toSec(tx.p_date), cd = closed ? toSec(tx.s_date) : 0;
+      tr._k = [String(tx.sym).toUpperCase(), tx.qty, side, +tx.p_price, od || null, closed ? +tx.s_price : null, cd || null, pl];
+      tr._txt = [closed ? "closed" : "open", isShort ? "short" : "long", pl == null ? "" : (pl >= 0 ? "win" : "loss"),
+        od ? dtStr(od) : "", monStr(od), cd ? dtStr(cd) : "", monStr(cd), tx.note || ""].join(" ").toLowerCase();
       tbody.appendChild(tr);
     });
+    sortTx(); filterTx();
   });
 }
 
@@ -928,37 +995,21 @@ function loadTransactions() {
 // Click a column header to sort; click again to flip. The choice is remembered in this browser.
 let hSort = { c: 0, desc: false };
 try { const h = JSON.parse(localStorage.getItem("pa.hSort")); if (h && h.c >= 0 && h.c < 8) hSort = { c: h.c, desc: !!h.desc }; } catch {}
-function sortHoldings() {
-  const { c, desc } = hSort;
-  document.querySelectorAll("#hHead .sortb").forEach(b => {
-    const on = +b.dataset.c === c;
-    b.classList.toggle("on", on); b.classList.toggle("desc", on && desc);
-    if (on) b.parentNode.setAttribute("aria-sort", desc ? "descending" : "ascending"); else b.parentNode.removeAttribute("aria-sort");
-  });
-  const tbody = document.getElementById("hBody");
-  [...tbody.rows].filter(t => t._k).sort((a, b) => {
-    const x = a._k[c], y = b._k[c];
-    if (x == null || y == null) return (x == null) - (y == null) || a._k[0].localeCompare(b._k[0]); // no price yet: always last
-    const d = typeof x === "string" ? x.localeCompare(y) : x - y;
-    return (desc ? -d : d) || a._k[0].localeCompare(b._k[0]);
-  }).forEach(t => tbody.appendChild(t));
-}
-document.getElementById("hHead").addEventListener("click", e => {
-  const b = e.target.closest(".sortb"); if (!b) return;
-  const c = +b.dataset.c;
-  hSort = c === hSort.c ? { c, desc: !hSort.desc } : { c, desc: c !== 0 && c !== 2 }; // numbers start high to low
-  try { localStorage.setItem("pa.hSort", JSON.stringify(hSort)); } catch {}
-  sortHoldings();
-});
+const sortHoldings = () => sortTable("hHead", "hBody", hSort);
+wireSort("hHead", () => hSort, v => { hSort = v; }, "pa.hSort", sortHoldings);
+wireSort("tHead", () => tSort, v => { tSort = v; }, "pa.tSort", sortTx);
 
+let holdRun = 0;
 async function loadHoldings() {
   const tbody = document.getElementById("hBody");
   const errDiv = document.getElementById("hErr");
+  const run = ++holdRun; // a newer load (or another portfolio) cancels this one
   errDiv.style.display = "none";
   tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--tx3);padding:20px;">Loading…</td></tr>';
 
   try {
     const snap = await db.ref(txPath()).once("value");
+    if (run !== holdRun) return;
     const txs = snap.val() || {};
     const openLots = Object.entries(txs).filter(([_, t]) => t.s_price == null);
     const closedTxs = Object.entries(txs).filter(([_, t]) => t.s_price != null);
@@ -999,6 +1050,7 @@ async function loadHoldings() {
       const isShort = v.qty < 0;
       const absQty = Math.abs(v.qty);
       const price = await fetchPrice(sym);
+      if (run !== holdRun) return;
       const val = price ? price * absQty : 0;
       const pl = price ? (isShort ? (avg - price) * absQty : (price - avg) * absQty) : 0;
       const pct = price && avg ? (isShort ? (avg - price) / Math.abs(avg) * 100 : (price - avg) / Math.abs(avg) * 100) : 0;
@@ -1039,6 +1091,7 @@ async function loadHoldings() {
     rplEl.className = "st-v " + (realized >= 0 ? "up" : "dn");
 
   } catch (e) {
+    if (run !== holdRun) return;
     tbody.innerHTML = `<tr><td colspan="9" style="color:var(--red);padding:20px;">${e.message}</td></tr>`;
     errDiv.textContent = e.message; errDiv.style.display = "block";
   }
