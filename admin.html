@@ -301,7 +301,8 @@ body.locked .login{display:block;}
   </div>
 
   <!-- OPEN HOLDINGS -->
-  <div class="sec">Open Holdings (Live)</div>
+  <div class="sec">Open Holdings</div>
+  <div class="note" id="pxAsOf" style="margin-bottom:8px;"></div>
   <div id="holdingsWrap">
     <table class="htbl">
       <thead>
@@ -491,6 +492,25 @@ async function fetchPrice(sym) {
   }
   if (p) priceCache[sym] = { p, t: Date.now() };
   return p;
+}
+
+/* Prices the DTR server saves every 5 minutes (portfolio-prices.php). Used for the holdings table and totals,
+   so the page never hits the Finnhub call limit. A stock not on the list yet still gets a live price. */
+let savedPrices = { updated: 0, prices: {} }, savedRead = 0;
+async function loadSavedPrices() {
+  if (Date.now() - savedRead > 30000) {
+    try {
+      const v = (await db.ref(`users/${OWNER}/server_prices`).once("value")).val();
+      if (v && v.prices) { savedPrices = v; savedRead = Date.now(); }
+    } catch {}
+  }
+  const el = document.getElementById("pxAsOf");
+  if (el) el.textContent = savedPrices.updated ? "Prices as of " + new Date(savedPrices.updated).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+}
+async function holdingPrice(sym) {
+  const s = savedPrices.prices[sym.toUpperCase().trim().replace(/[.#$\[\]\/]/g, "_")];
+  if (s && s.p > 0 && Date.now() - savedPrices.updated < 7 * 3600000) return +s.p;
+  return (await fetchPrice(sym)) || (s && s.p > 0 ? +s.p : null); // server list is old: try live, then the last saved price
 }
 
 let fetchTimeout = null;
@@ -1008,7 +1028,7 @@ async function loadHoldings() {
   tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--tx3);padding:20px;">Loading…</td></tr>';
 
   try {
-    const snap = await db.ref(txPath()).once("value");
+    const [snap] = await Promise.all([db.ref(txPath()).once("value"), loadSavedPrices()]);
     if (run !== holdRun) return;
     const txs = snap.val() || {};
     const openLots = Object.entries(txs).filter(([_, t]) => t.s_price == null);
@@ -1049,7 +1069,7 @@ async function loadHoldings() {
       const avg = v.cost / v.qty;
       const isShort = v.qty < 0;
       const absQty = Math.abs(v.qty);
-      const price = await fetchPrice(sym);
+      const price = await holdingPrice(sym);
       if (run !== holdRun) return;
       const val = price ? price * absQty : 0;
       const pl = price ? (isShort ? (avg - price) * absQty : (price - avg) * absQty) : 0;
