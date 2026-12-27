@@ -142,6 +142,16 @@ select option{background:var(--s2);color:var(--tx);}
 .note{font-size:.78rem;color:var(--tx3);margin:6px 0;line-height:1.5;}
 .imp-note{font-size:.78rem;color:var(--tx3);margin-top:6px;line-height:1.5;}
 .hidden{display:none;}
+/* Owner login */
+body.locked .shell,body.locked .overlay{display:none;}
+.login{display:none;max-width:26rem;margin:12vh auto 0;padding:0 18px;}
+body.locked .login{display:block;}
+.login h1{font-family:'Bebas Neue',sans-serif;font-size:2rem;letter-spacing:4px;color:var(--red);font-weight:400;margin-bottom:14px;}
+.login label{margin-top:12px;}
+.login .btn{width:100%;justify-content:center;margin-top:16px;}
+.login .link{background:none;border:none;color:var(--blu);font:inherit;font-size:.85rem;text-decoration:underline;cursor:pointer;margin-top:14px;padding:4px 0;}
+#loginMsg{font-size:.88rem;margin-top:12px;min-height:1.3em;color:var(--red2);font-weight:600;}
+#loginMsg.ok{color:var(--grn2);}
 
 /* Extra-wide monitors: scale everything up */
 @media(min-width:1900px){html{font-size:22px;}.shell{max-width:1750px;}}
@@ -149,7 +159,20 @@ select option{background:var(--s2);color:var(--tx);}
 @media(max-width:600px){.stats{flex-direction:column;}.pos-header{display:none;}}
 </style>
 </head>
-<body>
+<body class="locked">
+
+<form class="login" id="loginForm">
+  <h1>DTR ADMIN</h1>
+  <div class="card">
+    <label for="lg-em">Email</label>
+    <input id="lg-em" type="email" autocomplete="username" required/>
+    <label for="lg-pw">Password</label>
+    <input id="lg-pw" type="password" autocomplete="current-password" required/>
+    <button class="btn btn-grn" id="lg-go" type="submit">Sign in</button>
+    <button class="link" id="lg-reset" type="button">Forgot password? Email me a reset link</button>
+    <div id="loginMsg" role="status"></div>
+  </div>
+</form>
 
 <div class="shell">
 
@@ -163,6 +186,7 @@ select option{background:var(--s2);color:var(--tx);}
       <div class="dot"></div>
       <div class="dot-label">Live</div>
       <span id="authStatus">Connecting…</span>
+      <button class="btn btn-gho btn-sm" type="button" onclick="signOutAdmin()">Sign out</button>
     </div>
   </div>
 
@@ -379,18 +403,46 @@ const txPath = () => `users/${OWNER}/portfolios/${portfolio}/transactions`;
 let closingId = null, closingTx = null, closingSym = "";
 
 /* ============ AUTH ============ */
-auth.signInAnonymously().catch(e => {
-  document.getElementById("authStatus").textContent = "Auth failed";
-  toast("Auth error: " + e.message, "err");
-});
+// Only the portfolio owner's account can open this page.
+const loginMsg = (t, ok) => { const el = document.getElementById("loginMsg"); el.textContent = t; el.className = ok ? "ok" : ""; };
+let started = false;
 auth.onAuthStateChanged(u => {
+  if (u && u.uid === OWNER) {
+    loginMsg("");
+    document.getElementById("lg-pw").value = "";
+    document.body.classList.remove("locked");
+    document.getElementById("authStatus").textContent = "Signed in";
+    if (!started) { started = true; init(); }
+    return;
+  }
+  document.body.classList.add("locked");
   if (u) {
-    document.getElementById("authStatus").textContent = "Connected";
-    init();
-  } else {
-    document.getElementById("authStatus").textContent = "Not authenticated";
+    if (!u.isAnonymous) loginMsg("That account can't open this page.");
+    auth.signOut();
   }
 });
+document.getElementById("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const go = document.getElementById("lg-go");
+  go.disabled = true; loginMsg("");
+  try {
+    await auth.signInWithEmailAndPassword(document.getElementById("lg-em").value.trim(), document.getElementById("lg-pw").value);
+  } catch (err) {
+    loginMsg(err.code === "auth/too-many-requests" ? "Too many tries. Wait a few minutes, or reset your password."
+      : err.code === "auth/network-request-failed" ? "No connection. Check your internet and try again."
+      : "Wrong email or password.");
+  }
+  go.disabled = false;
+});
+document.getElementById("lg-reset").addEventListener("click", async () => {
+  const em = document.getElementById("lg-em").value.trim();
+  if (!em) { loginMsg("Type your email first."); return; }
+  try { await auth.sendPasswordResetEmail(em); } catch (err) {
+    if (err.code === "auth/network-request-failed") { loginMsg("No connection. Try again."); return; }
+  }
+  loginMsg("If that email has an account, a reset link is on its way. Check spam too.", true);
+});
+function signOutAdmin() { auth.signOut().then(() => location.reload()); }
 
 /* ============ UTILS ============ */
 const fmt = (n,d=2) => Number.isFinite(+n) ? (+n).toFixed(d) : "—";
